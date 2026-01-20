@@ -1,0 +1,26 @@
+# Web Framework
+fastapi
+uvicorn[standard]
+
+# Database
+sqlalchemy
+psycopg2-binary
+
+# Redis
+redis
+
+# Authentication
+passlib[bcrypt]
+python-jose[cryptography]
+
+# Validation & Settings
+pydantic
+pydantic-settings
+python-dotenv
+email-validator
+
+# Multipart Form Support
+python-multipart
+
+# Scheduler
+apscheduler
