@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     REDIS_DB: int = 0
     REDIS_PASSWORD: str | None = None
 
+    # Encryption Configuration (AES-256-GCM)
+    CHAT_ENCRYPTION_KEY: str  # Base64 encoded 32-byte key
+
     # App Configuration
     DEBUG: bool = False
     APP_NAME: str = "FastAPI Chat Application"

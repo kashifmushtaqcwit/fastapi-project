@@ -104,7 +104,8 @@ class PubSubManager:
         room_id: int,
         message_id: int,
         sender_id: int,
-        message: str
+        message: str,
+        sender_name: Optional[str] = None
     ) -> int:
         """
         Broadcast a new chat message to room.
@@ -114,6 +115,7 @@ class PubSubManager:
             message_id: Message ID
             sender_id: Sender user ID
             message: Message content
+            sender_name: Optional sender username
 
         Returns:
             Number of subscribers
@@ -123,7 +125,8 @@ class PubSubManager:
             event_type="new_message",
             data={
                 "message_id": message_id,
-                "message": message
+                "message": message,
+                "sender_name": sender_name
             },
             sender_id=sender_id
         )

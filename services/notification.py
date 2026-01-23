@@ -96,27 +96,27 @@ class NotificationService:
         return self._update_status(user_id, notification_id, NotificationStatus.SENT, "sent_at")
 
     def mark_as_read(self, user_id: int, notification_id: str) -> bool:
-        """Mark notification as read."""
-        return self._update_status(user_id, notification_id, NotificationStatus.READ, "read_at")
-
-    def mark_all_as_read(self, user_id: int) -> int:
-        """Mark all notifications as read."""
+        """Mark notification as read and remove from queue."""
         queue_key = RedisKey.NOTIFICATION_QUEUE.format(user_id=user_id)
         raw_list = self._redis.lrange(queue_key, 0, -1)
-        now = datetime.now(timezone.utc).isoformat()
-        count = 0
 
         for raw in raw_list:
             try:
                 notification = json.loads(raw)
-                notification["status"] = NotificationStatus.READ
-                notification["read_at"] = now
-                self._redis.lrem(queue_key, 1, raw)
-                self._redis.rpush(queue_key, json.dumps(notification))
-                count += 1
+                if notification.get("id") == notification_id:
+                    # Remove notification completely (don't re-add)
+                    self._redis.lrem(queue_key, 1, raw)
+                    return True
             except json.JSONDecodeError:
                 continue
 
+        return False
+
+    def mark_all_as_read(self, user_id: int) -> int:
+        """Mark all notifications as read (clears the queue)."""
+        queue_key = RedisKey.NOTIFICATION_QUEUE.format(user_id=user_id)
+        count = self._redis.llen(queue_key)
+        self._redis.delete(queue_key)
         return count
 
     def _update_status(self, user_id: int, notification_id: str, status: str, time_field: str) -> bool:
@@ -299,6 +299,14 @@ async def send_room_invite_notification(
     room_name: Optional[str],
 ) -> bool:
     """Send notification when user is added to a room."""
+    # Check if room invite notification already exists for this room
+    existing = notification_service.get_pending_notifications(recipient_id, limit=100)
+    for notif in existing:
+        if (notif.get("type") == NotificationType.ROOM_INVITE and
+            notif.get("data", {}).get("room_id") == room_id):
+            # Already sent notification for this room, skip
+            return False
+
     notification = notification_service.create(
         user_id=recipient_id,
         notification_type=NotificationType.ROOM_INVITE,

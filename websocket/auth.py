@@ -27,7 +27,11 @@ class WebSocketAuthError(Exception):
 
 async def authenticate_websocket(websocket: WebSocket) -> Tuple[User, Optional[str]]:
     """
-    Authenticate WebSocket connection using JWT token from query params.
+    Authenticate WebSocket connection using JWT token.
+
+    Token can be provided via:
+    1. Query parameter: ws://server/ws/chat?token=ACCESS_TOKEN
+    2. Cookie: access_token cookie (sent automatically by browser)
 
     Args:
         websocket: The WebSocket connection
@@ -38,8 +42,15 @@ async def authenticate_websocket(websocket: WebSocket) -> Tuple[User, Optional[s
     Raises:
         WebSocketAuthError: If authentication fails
     """
-    # Extract token from query params
+    # Accept the connection first to be able to read cookies
+    await websocket.accept()
+
+    # Try to get token from query params first
     token = websocket.query_params.get("token")
+
+    # If not in query params, try cookies
+    if not token:
+        token = websocket.cookies.get("access_token")
 
     if not token:
         raise WebSocketAuthError(

@@ -128,6 +128,7 @@ class WSResponse:
     USER_ONLINE = "user_online"
     USER_OFFLINE = "user_offline"
     MESSAGES_READ = "messages_read"
+    UNREAD_COUNTS = "unread_counts"  # All room unread counts on connect
     ERROR = "error"
     PONG = "pong"
 
@@ -229,3 +230,60 @@ class LogConfig:
     LEVEL_WARNING = "WARNING"
     LEVEL_ERROR = "ERROR"
     LEVEL_CRITICAL = "CRITICAL"
+
+
+# ============== RATE LIMITING CONSTANTS ==============
+
+class RateLimitAction:
+    """Rate limit action types."""
+    # Authentication
+    LOGIN_IP = "login_ip"
+    LOGIN_EMAIL = "login_email"
+    REGISTER_IP = "register_ip"
+
+    # Chat
+    MESSAGE_USER = "message_user"
+    MESSAGE_ROOM = "message_room"
+    TYPING = "typing"
+
+    # WebSocket
+    WS_CONNECT = "ws_connect"
+
+
+class RateLimitConfig:
+    """
+    Rate limit configurations.
+
+    Format: ACTION = (max_requests, window_seconds)
+
+    Easy to adjust:
+    - Increase max_requests for higher limits
+    - Increase window_seconds for longer time windows
+    """
+
+    # Authentication limits
+    LOGIN_IP = (10, 900)           # 10 attempts per 15 minutes
+    LOGIN_EMAIL = (5, 900)         # 5 failed attempts per 15 minutes
+    REGISTER_IP = (10, 3600)       # 10 signups per 1 hour
+
+    # Chat limits
+    MESSAGE_USER = (60, 60)        # 60 messages per 1 minute (global)
+    MESSAGE_ROOM = (20, 10)        # 20 messages per 10 seconds (per room)
+    TYPING = (1, 2)                # 1 update per 2 seconds (throttle)
+
+    # WebSocket limits
+    WS_CONNECT = (20, 60)          # 20 connections per 1 minute
+
+    @classmethod
+    def get(cls, action: str) -> tuple:
+        """Get rate limit config for action."""
+        config_map = {
+            RateLimitAction.LOGIN_IP: cls.LOGIN_IP,
+            RateLimitAction.LOGIN_EMAIL: cls.LOGIN_EMAIL,
+            RateLimitAction.REGISTER_IP: cls.REGISTER_IP,
+            RateLimitAction.MESSAGE_USER: cls.MESSAGE_USER,
+            RateLimitAction.MESSAGE_ROOM: cls.MESSAGE_ROOM,
+            RateLimitAction.TYPING: cls.TYPING,
+            RateLimitAction.WS_CONNECT: cls.WS_CONNECT,
+        }
+        return config_map.get(action, (100, 60))  # Default: 100 per minute

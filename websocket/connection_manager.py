@@ -43,11 +43,12 @@ class ConnectionManager:
         """
         Register a new WebSocket connection for a user.
 
+        Note: websocket.accept() is called in auth.py before this.
+
         Args:
             websocket: The WebSocket connection
             user_id: The authenticated user's ID
         """
-        await websocket.accept()
 
         # Add to user connections
         if user_id not in self._user_connections:

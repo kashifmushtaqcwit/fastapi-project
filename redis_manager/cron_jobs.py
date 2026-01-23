@@ -59,7 +59,7 @@ class RedisCronJobs:
         Returns:
             Stats about updates
         """
-        pattern = "user:status:*"
+        pattern = "user:status:*"  #show redis key whoes store user status
         cursor = 0
         updated = 0
 
@@ -86,7 +86,8 @@ class RedisCronJobs:
                 break
 
         return {"statuses_updated": updated}
-
+    
+    ##just tell us how much pending sms of users
     def get_users_with_pending_messages(self) -> List[Dict]:
         """
         Get list of users with pending messages (for reminder notifications).
@@ -102,8 +103,8 @@ class RedisCronJobs:
             cursor, keys = self._redis.scan(cursor, match=pattern, count=100)
             for key in keys:
                 user_id = key.split(":")[-1]
-                count = self._redis.llen(key)
-                if count > 0:
+                count = self._redis.llen(key)  #count the msg for every users
+                if count > 0:                    #empty queue ignore
                     users.append({
                         "user_id": int(user_id),
                         "pending_count": count

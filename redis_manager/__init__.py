@@ -1,5 +1,5 @@
 """
-Redis Module - Session management, message queues, and Pub/Sub.
+Redis Module - Session management, message queues, Pub/Sub, and rate limiting.
 
 Components:
 - connection: Redis connection manager (singleton)
@@ -7,6 +7,7 @@ Components:
 - message_queue: Pending message delivery queue
 - pubsub: Real-time message broadcasting
 - cron_jobs: Scheduled cleanup tasks
+- rate_limiter: API and WebSocket rate limiting
 """
 
 from .connection import get_redis, redis_connection
@@ -14,6 +15,7 @@ from .session_manager import session_manager, SessionManager
 from .message_queue import message_queue, MessageQueue
 from .pubsub import pubsub_manager, PubSubManager
 from .cron_jobs import redis_cron, RedisCronJobs
+from .rate_limiter import rate_limiter, RateLimiter, RateLimitResult
 
 __all__ = [
     # Connection
@@ -34,5 +36,11 @@ __all__ = [
 
     # Cron Jobs
     "redis_cron",
-    "RedisCronJobs"
+    "RedisCronJobs",
+
+    # Rate Limiter
+    "rate_limiter",
+    "RateLimiter",
+    "RateLimitResult",
+    # Note: RateLimitAction and RateLimitConfig are in config/constants.py
 ]

@@ -23,7 +23,7 @@ from services.chat import (
     send_message as db_send_message,
     get_messages
 )
-from redis_manager import message_queue, pubsub_manager
+from redis_manager import message_queue, pubsub_manager, rate_limiter
 from config.constants import WSEvent, WSResponse, ErrorMessage
 from config.logging_config import get_logger
 
@@ -78,7 +78,13 @@ class WebSocketHandler:
 
         handler = handlers.get(event)
         if handler:
-            await handler(payload)
+            try:
+                await handler(payload)
+            except Exception as e:
+                logger.error(f"Error handling event '{event}': {type(e).__name__}: {e}")
+                import traceback
+                logger.error(traceback.format_exc())
+                await self._send_error(f"Error processing {event}")
         else:
             await self._send_error(f"{ErrorMessage.WS_UNKNOWN_EVENT}: {event}")
 
@@ -184,6 +190,18 @@ class WebSocketHandler:
             await self._send_error("room_id and message are required")
             return
 
+        # Rate limit check (global per user)
+        user_limit = rate_limiter.check_message_user(self.user_id)
+        if not user_limit.allowed:
+            await self._send_error(f"Too many messages. Slow down. Try again in {user_limit.retry_after}s")
+            return
+
+        # Rate limit check (per room)
+        room_limit = rate_limiter.check_message_room(self.user_id, room_id)
+        if not room_limit.allowed:
+            await self._send_error(f"Too many messages in this room. Wait {room_limit.retry_after}s")
+            return
+
         # Save to database
         db = SessionLocal()
         try:
@@ -195,18 +213,19 @@ class WebSocketHandler:
 
             # Get room info for notifications
             room = get_room_by_id(db, room_id)
+            room_name = room.name if room else None
 
-            # Save message to PostgreSQL
-            message_obj = db_send_message(db, room_id, self.user_id, message_text)
+            # Save message to PostgreSQL (encrypted)
+            message_result = db_send_message(db, room_id, self.user_id, message_text)
 
-            # Message data for broadcasting
+            # Message data for broadcasting (plaintext returned from send_message)
             message_data = {
-                "message_id": message_obj.id,
+                "message_id": message_result["id"],
                 "room_id": room_id,
                 "sender_id": self.user_id,
                 "sender_name": self.user.username,
                 "message": message_text,
-                "created_at": message_obj.created_at.isoformat()
+                "created_at": message_result["created_at"].isoformat() if hasattr(message_result["created_at"], 'isoformat') else str(message_result["created_at"])
             }
 
             # Send confirmation to sender
@@ -215,30 +234,25 @@ class WebSocketHandler:
             # Broadcast to room (via Redis for multi-server)
             pubsub_manager.broadcast_new_message(
                 room_id=room_id,
-                message_id=message_obj.id,
+                message_id=message_result["id"],
                 sender_id=self.user_id,
                 message=message_text,
                 sender_name=self.user.username
             )
 
-            # Also broadcast locally to connected users
-            await connection_manager.broadcast_to_room(
-                room_id,
-                {
-                    "event": WSResponse.NEW_MESSAGE,
-                    "data": message_data
-                },
-                exclude_user=self.user_id
+            # Send to ALL online room members (not just those who "joined" via WS)
+            await self._broadcast_to_all_room_members(
+                db, room_id, message_data
             )
 
-            # Queue for offline users and send notifications
+            # Queue for offline users, send notifications, and update unread counts
             await self._queue_and_notify_offline_users(
-                db, room_id, room.name, message_obj.id, message_text
+                db, room_id, room_name, message_result["id"], message_text
             )
 
             # Check for @mentions and send mention notifications
             await self._handle_mentions(
-                db, room_id, room.name, message_obj.id, message_text
+                db, room_id, room_name, message_result["id"], message_text
             )
 
         finally:
@@ -255,6 +269,11 @@ class WebSocketHandler:
 
         if room_id not in self._active_rooms:
             return  # Silently ignore if not in room
+
+        # Rate limit typing (throttle to prevent spam)
+        typing_limit = rate_limiter.check_typing(self.user_id, room_id)
+        if not typing_limit.allowed:
+            return  # Silently ignore (throttle)
 
         # Broadcast typing status via Redis
         pubsub_manager.broadcast_typing(room_id, self.user_id, is_typing)
@@ -297,6 +316,39 @@ class WebSocketHandler:
         })
 
     # ============== HELPER METHODS ==============
+
+    async def _broadcast_to_all_room_members(
+        self,
+        db,
+        room_id: int,
+        message_data: Dict[str, Any]
+    ) -> None:
+        """
+        Send NEW_MESSAGE to ALL online room members.
+
+        This sends to all members who are connected to WebSocket,
+        regardless of whether they've "joined" the room.
+        """
+        from models.chat_room_user import ChatRoomUser
+
+        # Get all room members except sender
+        members = db.query(ChatRoomUser.user_id).filter(
+            ChatRoomUser.room_id == room_id,
+            ChatRoomUser.user_id != self.user_id
+        ).all()
+
+        for member in members:
+            member_id = member.user_id
+
+            # Send to online users
+            if connection_manager.is_user_online(member_id):
+                await connection_manager.send_personal(
+                    member_id,
+                    {
+                        "event": WSResponse.NEW_MESSAGE,
+                        "data": message_data
+                    }
+                )
 
     async def _queue_and_notify_offline_users(
         self,

@@ -65,8 +65,9 @@ class MessageQueue:
         self._redis.rpush(queue_key, json.dumps(message_data))
         self._redis.expire(queue_key, RedisExpiry.PENDING_MESSAGE)
 
-        # Increment unread count
-        self.increment_unread(user_id, room_id)
+        # NOTE: Don't increment unread here!
+        # Unread count is handled by _queue_and_notify_offline_users in handlers.py
+        # to avoid double counting
 
     def get_pending_messages(self, user_id: int, limit: int = 100) -> List[Dict]:
         """

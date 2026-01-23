@@ -8,6 +8,7 @@ from models.chat_message import ChatMessage
 from models.user import User
 from config.constants import RoomType, RoomRole, ErrorMessage
 from config.logging_config import get_logger
+from utils.encryption import encrypt_message, decrypt_message
 
 logger = get_logger(__name__)
 
@@ -28,7 +29,7 @@ def validate_users_exist(db: Session, user_ids: List[int]) -> None:
             detail=f"{ErrorMessage.USERS_NOT_FOUND}: {list(missing_ids)}"
         )
 
-
+#get room by room_id
 def get_room_by_id(db: Session, room_id: int) -> ChatRoom | None:
     """Get room by ID."""
     return db.query(ChatRoom).filter(ChatRoom.id == room_id).first()
@@ -277,34 +278,93 @@ def get_room_members(db: Session, room_id: int, user_id: int) -> List[dict]:
 
 # ============== MESSAGE OPERATIONS ==============
 
-def send_message(db: Session, room_id: int, sender_id: int, message: str) -> ChatMessage:
-    """Send a message to a chat room (only if user is a member)."""
+def send_message(db: Session, room_id: int, sender_id: int, message: str) -> dict:
+    """
+    Send a message to a chat room (only if user is a member).
+
+    Flow:
+    1. Validate room exists and user is member
+    2. Encrypt message using AES-256-GCM
+    3. Store ONLY encrypted data in database
+    4. Return message with plaintext for immediate response
+    """
     validate_room_exists(db, room_id)
     validate_room_membership(db, room_id, sender_id)
 
+    # Encrypt message before saving (Server-Side Encryption)
+    ciphertext, iv, auth_tag = encrypt_message(message)
+
+    # Store ONLY encrypted data - plaintext NEVER goes to database
     message_obj = ChatMessage(
         room_id=room_id,
         sender_id=sender_id,
-        message=message
+        message_ciphertext=ciphertext,
+        iv=iv,
+        auth_tag=auth_tag
     )
     db.add(message_obj)
     db.commit()
     db.refresh(message_obj)
-    return message_obj
+
+    # Return with plaintext for immediate response (no need to decrypt again)
+    return {
+        "id": message_obj.id,
+        "room_id": message_obj.room_id,
+        "sender_id": message_obj.sender_id,
+        "message": message,  # Original plaintext
+        "created_at": message_obj.created_at
+    }
 
 
-def get_messages(db: Session, room_id: int, user_id: int, page: int, limit: int) -> List[ChatMessage]:
-    """Get messages from a chat room (only if user is a member)."""
+def get_messages(db: Session, room_id: int, user_id: int, page: int, limit: int) -> List[dict]:
+    """
+    Get messages from a chat room (only if user is a member).
+
+    Flow:
+    1. Validate room exists and user is member
+    2. Fetch encrypted messages from database
+    3. Decrypt each message using AES-256-GCM
+    4. Return plaintext messages to user
+    """
     validate_room_exists(db, room_id)
     validate_room_membership(db, room_id, user_id)
 
     offset = (page - 1) * limit
-    return db.query(ChatMessage)\
+    encrypted_messages = db.query(ChatMessage)\
         .filter(ChatMessage.room_id == room_id)\
         .order_by(ChatMessage.created_at.desc())\
         .offset(offset)\
         .limit(limit)\
         .all()
+
+    # Decrypt each message before returning
+    decrypted_messages = []
+    for msg in encrypted_messages:
+        try:
+            plaintext = decrypt_message(
+                ciphertext=msg.message_ciphertext,
+                iv=msg.iv,
+                auth_tag=msg.auth_tag
+            )
+            decrypted_messages.append({
+                "id": msg.id,
+                "room_id": msg.room_id,
+                "sender_id": msg.sender_id,
+                "message": plaintext,
+                "created_at": msg.created_at
+            })
+        except Exception as e:
+            # If decryption fails (tampered data), log and skip
+            logger.error(f"Failed to decrypt message {msg.id}: {e}")
+            decrypted_messages.append({
+                "id": msg.id,
+                "room_id": msg.room_id,
+                "sender_id": msg.sender_id,
+                "message": "[Message could not be decrypted]",
+                "created_at": msg.created_at
+            })
+
+    return decrypted_messages
 
 
 # ============== NOTIFICATION HELPERS ==============
